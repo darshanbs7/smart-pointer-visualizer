@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>shared_ptr cycle visualizer</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f7f7f9;
+    --panel: #ffffff;
+    --ink: #1c1e26;
+    --muted: #6b7280;
+    --border: #d8dae0;
+    --parent: #3b6fd4;
+    --child: #b3492a;
+    --leak: #c0392b;
+    --ok: #1f9d55;
+    --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14151c;
+      --panel: #1d1f29;
+      --ink: #eceef3;
+      --muted: #9096a6;
+      --border: #333648;
+      --parent: #6d97ea;
+      --child: #e08462;
+      --leak: #ff6b5e;
+      --ok: #4fd587;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+    display: flex;
+    justify-content: center;
+    padding: 32px 16px 64px;
+  }
+  main { width: 100%; max-width: 760px; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  p.sub { color: var(--muted); margin: 0 0 24px; font-size: 0.95rem; }
+
+  .modes {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 20px;
+  }
+  .modes button {
+    flex: 1;
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--ink);
+    font-size: 0.9rem;
+    cursor: pointer;
+  }
+  .modes button.active {
+    border-color: var(--parent);
+    box-shadow: inset 0 0 0 1px var(--parent);
+    font-weight: 600;
+  }
+
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+
+  svg { width: 100%; height: auto; display: block; }
+  .box-label { font-weight: 700; font-size: 15px; }
+  .box-sub { font-size: 12px; opacity: 0.8; }
+  .count { font-size: 13px; font-family: var(--mono); }
+  .arrow-label { font-size: 11px; fill: var(--muted); }
+  .fate-label { font-size: 12px; font-weight: 700; }
+  path.link, line.owner {
+    stroke: var(--ink);
+    stroke-width: 2;
+    fill: none;
+    opacity: 0;
+    transition: opacity 0.35s ease, stroke-dasharray 0.2s;
+  }
+  path.link.show, line.owner.show { opacity: 0.85; }
+  path.link.weak { stroke-dasharray: 5 5; opacity: 0; }
+  path.link.weak.show { opacity: 0.6; }
+
+  rect.box {
+    fill: var(--panel);
+    stroke: var(--border);
+    stroke-width: 1.5;
+    transition: stroke 0.3s, opacity 0.3s;
+  }
+  rect.box.parent { stroke: var(--parent); }
+  rect.box.child { stroke: var(--child); }
+  rect.box.leaked { stroke: var(--leak); stroke-width: 2.5; }
+  rect.box.destroyed { opacity: 0.35; }
+
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 4px;
+  }
+  .controls button {
+    padding: 8px 16px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--ink);
+    cursor: pointer;
+    font-size: 0.9rem;
+  }
+  .controls button:disabled { opacity: 0.35; cursor: default; }
+  .step-desc { font-size: 0.92rem; color: var(--muted); flex: 1; }
+
+  pre.terminal {
+    background: #0e0f14;
+    color: #d7f7d7;
+    border-radius: 10px;
+    padding: 14px 16px;
+    font-family: var(--mono);
+    font-size: 0.85rem;
+    margin: 0;
+    min-height: 4.5em;
+    white-space: pre-wrap;
+  }
+  .terminal .fresh { color: #ffe08a; }
+
+  .note {
+    font-size: 0.85rem;
+    color: var(--muted);
+    margin-top: 10px;
+    line-height: 1.5;
+  }
+  code { font-family: var(--mono); background: rgba(127,127,127,0.15); padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>shared_ptr reference-cycle visualizer</h1>
+  <p class="sub">A step-through of <code>src/shared_ptr_cycle_and_fix.cpp</code> — the console output below is real output captured from actually compiling and running that file, not invented.</p>
+
+  <div class="modes">
+    <button id="mode-buggy" class="active">Buggy — shared_ptr cycle</button>
+    <button id="mode-fixed">Fixed — weak_ptr back-reference</button>
+  </div>
+
+  <div class="panel">
+    <svg viewBox="0 0 640 300" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <marker id="arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="currentColor"></path>
+        </marker>
+      </defs>
+
+      <!-- ptr1 -->
+      <text x="150" y="20" class="arrow-label" text-anchor="middle">ptr1</text>
+      <line id="arrow-ptr1" class="owner" x1="150" y1="28" x2="150" y2="80" marker-end="url(#arrowhead)" style="color:var(--ink)"></line>
+
+      <!-- ptr2 -->
+      <text x="490" y="20" class="arrow-label" text-anchor="middle">ptr2</text>
+      <line id="arrow-ptr2" class="owner" x1="490" y1="28" x2="490" y2="80" marker-end="url(#arrowhead)" style="color:var(--ink)"></line>
+
+      <!-- Parent box -->
+      <rect id="box-parent" class="box parent" x="60" y="80" width="180" height="90" rx="12"></rect>
+      <text x="150" y="118" text-anchor="middle" class="box-label" fill="var(--parent)">Parent</text>
+      <text x="150" y="136" text-anchor="middle" class="box-sub">use_count:</text>
+      <text id="count-parent" x="150" y="152" text-anchor="middle" class="count">—</text>
+      <text id="fate-parent" x="150" y="95" text-anchor="middle" class="fate-label"></text>
+
+      <!-- Child box -->
+      <rect id="box-child" class="box child" x="400" y="80" width="180" height="90" rx="12"></rect>
+      <text x="490" y="118" text-anchor="middle" class="box-label" fill="var(--child)">Child</text>
+      <text x="490" y="136" text-anchor="middle" class="box-sub">use_count:</text>
+      <text id="count-child" x="490" y="152" text-anchor="middle" class="count">—</text>
+      <text id="fate-child" x="490" y="95" text-anchor="middle" class="fate-label"></text>
+
+      <!-- .child arrow: Parent -> Child (upper) -->
+      <text x="320" y="95" class="arrow-label" text-anchor="middle">.child</text>
+      <path id="arrow-child" class="link" d="M240,105 L400,105" marker-end="url(#arrowhead)" style="color:var(--ink)"></path>
+
+      <!-- .parent arrow: Child -> Parent (lower) -->
+      <text x="320" y="182" class="arrow-label" text-anchor="middle">.parent</text>
+      <path id="arrow-parent" class="link" d="M400,145 L240,145" marker-end="url(#arrowhead)" style="color:var(--ink)"></path>
+    </svg>
+  </div>
+
+  <div class="panel">
+    <div class="controls">
+      <button id="prev">&larr; Prev</button>
+      <span class="step-desc" id="step-desc"></span>
+      <button id="next">Next &rarr;</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <pre class="terminal" id="terminal"></pre>
+    <div class="note" id="note"></div>
+  </div>
+</main>
+
+<script>
+const scenarios = {
+  buggy: {
+    label: "buggy",
+    steps: [
+      {
+        desc: "Both objects created. Each has exactly one owner: its own local variable.",
+        arrows: { ptr1: true, ptr2: true, child: false, parent: false },
+        weakParent: false,
+        counts: { parent: 1, child: 1 },
+        log: ["Parent created", "Child created"],
+        fate: { parent: null, child: null },
+        note: "One arrow into each box so far &mdash; use_count would read 1 for both if printed here."
+      },
+      {
+        desc: "ptr1->child = ptr2; ptr2->parent = ptr1; &mdash; both are shared_ptr, so both copies count as owners.",
+        arrows: { ptr1: true, ptr2: true, child: true, parent: true },
+        weakParent: false,
+        counts: { parent: 2, child: 2 },
+        log: ["Parent created", "Child created", "2", "2"],
+        fate: { parent: null, child: null },
+        note: "Two arrows into each box now: one from the outside variable, one from the other object's member."
+      },
+      {
+        desc: "main() ends. ptr1 and ptr2 go out of scope and vanish &mdash; but look what's left.",
+        arrows: { ptr1: false, ptr2: false, child: true, parent: true },
+        weakParent: false,
+        counts: { parent: 1, child: 1 },
+        log: ["Parent created", "Child created", "2", "2"],
+        fate: { parent: "leaked", child: "leaked" },
+        note: "Each box still has exactly one arrow &mdash; from its partner. Neither count reaches 0, so neither destructor ever runs. No \"Parent destroyed\" / \"Child destroyed\" ever prints. That silence is the leak."
+      }
+    ]
+  },
+  fixed: {
+    label: "fixed",
+    steps: [
+      {
+        desc: "Both objects created, same as before.",
+        arrows: { ptr1: true, ptr2: true, child: false, parent: false },
+        weakParent: true,
+        counts: { parent: 1, child: 1 },
+        log: ["Parent created", "Child created"],
+        fate: { parent: null, child: null },
+        note: "Identical starting point to the buggy version."
+      },
+      {
+        desc: "Same linking code &mdash; but Child's back-reference is now a weak_ptr, which doesn't count as an owner.",
+        arrows: { ptr1: true, ptr2: true, child: true, parent: true },
+        weakParent: true,
+        counts: { parent: 1, child: 2 },
+        log: ["Parent created", "Child created", "1", "2"],
+        fate: { parent: null, child: null },
+        note: "The dashed arrow from Child to Parent doesn't add to Parent's count. Parent still shows just 1."
+      },
+      {
+        desc: "main() ends. ptr2 is destroyed first, then ptr1 &mdash; and this time the count actually reaches 0.",
+        arrows: { ptr1: false, ptr2: false, child: false, parent: false },
+        weakParent: true,
+        counts: { parent: 0, child: 0 },
+        log: ["Parent created", "Child created", "1", "2", "Parent destroyed", "Child destroyed"],
+        fate: { parent: "destroyed", child: "destroyed" },
+        note: "ptr1 was Parent's only real owner, so Parent's count hits 0 and it's destroyed. That destroys its .child member too, which removes Child's last owner &mdash; so Child is destroyed right after. One domino knocks the other over."
+      }
+    ]
+  }
+};
+
+let mode = "buggy";
+let step = 0;
+
+const els = {
+  modeBuggy: document.getElementById("mode-buggy"),
+  modeFixed: document.getElementById("mode-fixed"),
+  prev: document.getElementById("prev"),
+  next: document.getElementById("next"),
+  stepDesc: document.getElementById("step-desc"),
+  terminal: document.getElementById("terminal"),
+  note: document.getElementById("note"),
+  arrowPtr1: document.getElementById("arrow-ptr1"),
+  arrowPtr2: document.getElementById("arrow-ptr2"),
+  arrowChild: document.getElementById("arrow-child"),
+  arrowParent: document.getElementById("arrow-parent"),
+  boxParent: document.getElementById("box-parent"),
+  boxChild: document.getElementById("box-child"),
+  countParent: document.getElementById("count-parent"),
+  countChild: document.getElementById("count-child"),
+  fateParent: document.getElementById("fate-parent"),
+  fateChild: document.getElementById("fate-child"),
+};
+
+function render() {
+  const scenario = scenarios[mode];
+  const s = scenario.steps[step];
+  let prevLogLen = step > 0 ? scenario.steps[step - 1].log.length : 0;
+
+  els.modeBuggy.classList.toggle("active", mode === "buggy");
+  els.modeFixed.classList.toggle("active", mode === "fixed");
+
+  els.stepDesc.innerHTML = "Step " + (step + 1) + " of " + scenario.steps.length + ": " + s.desc;
+  els.note.innerHTML = s.note;
+
+  els.arrowPtr1.classList.toggle("show", s.arrows.ptr1);
+  els.arrowPtr2.classList.toggle("show", s.arrows.ptr2);
+  els.arrowChild.classList.toggle("show", s.arrows.child);
+  els.arrowParent.classList.toggle("show", s.arrows.parent);
+  els.arrowParent.classList.toggle("weak", s.weakParent);
+
+  els.countParent.textContent = s.counts.parent === null ? "—" : s.counts.parent;
+  els.countChild.textContent = s.counts.child === null ? "—" : s.counts.child;
+
+  els.boxParent.classList.toggle("leaked", s.fate.parent === "leaked");
+  els.boxParent.classList.toggle("destroyed", s.fate.parent === "destroyed");
+  els.boxChild.classList.toggle("leaked", s.fate.child === "leaked");
+  els.boxChild.classList.toggle("destroyed", s.fate.child === "destroyed");
+
+  els.fateParent.textContent = s.fate.parent === "leaked" ? "⚠ leaked" : s.fate.parent === "destroyed" ? "✓ destroyed" : "";
+  els.fateParent.style.fill = s.fate.parent === "leaked" ? "var(--leak)" : "var(--ok)";
+  els.fateChild.textContent = s.fate.child === "leaked" ? "⚠ leaked" : s.fate.child === "destroyed" ? "✓ destroyed" : "";
+  els.fateChild.style.fill = s.fate.child === "leaked" ? "var(--leak)" : "var(--ok)";
+
+  els.terminal.innerHTML = s.log.map((line, i) =>
+    i >= prevLogLen ? '<span class="fresh">' + line + "</span>" : line
+  ).join("\n");
+
+  els.prev.disabled = step === 0;
+  els.next.disabled = step === scenario.steps.length - 1;
+}
+
+els.modeBuggy.addEventListener("click", () => { mode = "buggy"; step = 0; render(); });
+els.modeFixed.addEventListener("click", () => { mode = "fixed"; step = 0; render(); });
+els.prev.addEventListener("click", () => { if (step > 0) { step--; render(); } });
+els.next.addEventListener("click", () => { if (step < scenarios[mode].steps.length - 1) { step++; render(); } });
+
+render();
+</script>
+</body>
+</html>

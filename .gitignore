@@ -3,3 +3,4 @@
 *.o
 *.obj
 *.trace
+src/shared_ptr_cycle_and_fix

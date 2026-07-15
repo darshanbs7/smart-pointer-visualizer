@@ -3,27 +3,23 @@
 A guided story of C++ pointer ownership, told through five small programs and
 an interactive frontend that replays what each one actually does at runtime.
 
-## The arc
+## Today's scope
 
-1. **`src/01_raw_pointer_bug.cpp`** — a raw `new`/`delete` scenario that
-   dangles or double-frees. The bug smart pointers exist to prevent.
-2. **`src/02_unique_ptr_fix.cpp`** — same scenario, fixed with `unique_ptr`.
-   Single, exclusive ownership.
-3. **`src/03_shared_ptr_basics.cpp`** — shared ownership, reference counting.
-4. **`src/04_shared_ptr_cycle_leak.cpp`** — a parent/child `shared_ptr` cycle
-   that leaks silently. Ref counts never reach zero.
-5. **`src/05_weak_ptr_fix.cpp`** — the same cycle, broken with `weak_ptr` on
-   the back-reference.
+One file: **`src/shared_ptr_cycle_and_fix.cpp`** — a parent/child `shared_ptr`
+cycle that leaks silently (ref counts never reach zero, destructors never
+run), immediately followed by the same structure fixed with `weak_ptr` on
+the back-reference. Both halves run in one program so the contrast is
+visible in a single execution.
 
-## How the frontend works
+## Later (stretch goals, not today)
 
-Each program prints structured trace lines as it runs (object created,
-ref count changed, object destroyed). The frontend replays that trace as an
-animated diagram — so what you see in the browser is a direct playback of
-real program behavior, not a hand-drawn animation.
+- Raw pointer bug → `unique_ptr` fix → `shared_ptr` basics as earlier stages,
+  for completeness.
+- A frontend that replays a structured trace the program emits at runtime
+  (object created / ref count changed / destroyed) as an animated diagram,
+  so the visualization is a real playback rather than a hand-drawn mockup.
 
 ## Status
 
-Skeleton only — programs are being written one at a time, worked through by
-hand rather than generated, with reference solutions kept out of sight in
-`reference/` until each stage is done.
+Working through the cycle-leak file by hand, guided rather than generated.
+Reference solution kept out of sight in `reference/` until done.
